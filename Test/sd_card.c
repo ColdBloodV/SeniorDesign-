@@ -1,13 +1,15 @@
 /*
  * sd_card.c
  *
- *  
+ *  Created on: 30 Nov 2026
  *      Author: sunfyre
  */
 
 
 #include "sd_card.h"
 #include "main.h"
+
+extern void Serial_Print(const char *msg);
 
 extern SPI_HandleTypeDef hspi1;
 
@@ -155,6 +157,139 @@ uint8_t SD_Init(void)
     // Require SDHC/SDXC block addressing
     if (!(ocr[0] & 0x40))
         return 8;
+
+    return 0;
+}
+uint8_t SD_ReadSector(uint32_t sector,
+                      uint8_t *buffer)
+{
+    uint8_t response;
+    uint8_t token;
+    uint32_t start;
+
+    Serial_Print("[DEBUG] Sending CMD17\r\n");
+
+    response = SD_SendCommand(17, sector, 0x01);
+
+    Serial_Print("[DEBUG] CMD17 response received\r\n");
+
+    if (response != 0x00)
+    {
+        Serial_Print("[DEBUG] CMD17 rejected\r\n");
+        SD_Deselect();
+        return 1;
+    }
+
+    Serial_Print("[DEBUG] Waiting for data token\r\n");
+
+    start = HAL_GetTick();
+
+    do
+    {
+        token = SD_Transfer(0xFF);
+
+        if (HAL_GetTick() - start > 500)
+        {
+            Serial_Print("[DEBUG] Token timeout\r\n");
+            SD_Deselect();
+            return 2;
+        }
+
+    } while (token == 0xFF);
+
+    if (token != 0xFE)
+    {
+        Serial_Print("[DEBUG] Invalid token\r\n");
+        SD_Deselect();
+        return 3;
+    }
+
+    Serial_Print("[DEBUG] Data token received\r\n");
+    Serial_Print("[DEBUG] Reading 512 bytes\r\n");
+
+    for (uint16_t i = 0; i < 512; i++)
+    {
+        buffer[i] = SD_Transfer(0xFF);
+
+        if ((i + 1) % 128 == 0)
+        {
+            Serial_Print("[DEBUG] 128-byte chunk read\r\n");
+        }
+    }
+
+    Serial_Print("[DEBUG] Reading CRC\r\n");
+
+    SD_Transfer(0xFF);
+    SD_Transfer(0xFF);
+
+    SD_Deselect();
+
+    Serial_Print("[DEBUG] Read complete\r\n");
+
+    return 0;
+}
+uint8_t SD_WriteSector(uint32_t sector,
+                       const uint8_t *buffer)
+{
+    uint8_t response;
+    uint32_t start;
+
+    // CMD24: Write single block
+    response = SD_SendCommand(24, sector, 0x01);
+
+    if (response != 0x00)
+    {
+        SD_Deselect();
+        return 1;
+    }
+
+    // Wait until SD card is ready
+    start = HAL_GetTick();
+
+    while (SD_Transfer(0xFF) != 0xFF)
+    {
+        if (HAL_GetTick() - start > 500)
+        {
+            SD_Deselect();
+            return 2;
+        }
+    }
+
+    // Send data start token
+    SD_Transfer(0xFE);
+
+    // Write 512 bytes
+    for (uint16_t i = 0; i < SD_SECTOR_SIZE; i++)
+    {
+        SD_Transfer(buffer[i]);
+    }
+
+    // Send dummy CRC bytes
+    SD_Transfer(0xFF);
+    SD_Transfer(0xFF);
+
+    // Check data response
+    response = SD_Transfer(0xFF);
+
+    if ((response & 0x1F) != 0x05)
+    {
+        SD_Deselect();
+        return 3;
+    }
+
+    // Wait for internal flash programming
+    start = HAL_GetTick();
+
+    while (SD_Transfer(0xFF) != 0xFF)
+    {
+        if (HAL_GetTick() - start > 2000)
+        {
+            SD_Deselect();
+            return 4;
+        }
+    }
+
+    SD_Deselect();
 
     return 0;
 }
