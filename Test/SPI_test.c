@@ -18,11 +18,13 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "fatfs.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include <string.h>
+#include "sd_card.h"
 
 /* USER CODE END Includes */
 
@@ -49,6 +51,18 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 volatile uint8_t sd_response = 0xFF;
 
+uint8_t readBuffer[512];
+
+static FATFS fs;
+static FIL file;
+
+FRESULT fres;
+UINT bytesWritten;
+UINT bytesRead;
+
+static char readText[128];
+static char buffer[100];
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -68,67 +82,6 @@ void Serial_Print(const char *msg)
                       (uint8_t *)msg,
                       strlen(msg),
                       HAL_MAX_DELAY);
-}
-
-
-//SPI Transfer
-uint8_t SPI_Transfer(uint8_t data)
-{
-    uint8_t rx = 0xFF;
-
-    HAL_SPI_TransmitReceive(&hspi1,
-                            &data, &rx, 1, 100);
-
-    return rx;
-}
-
-uint8_t SD_Test(void)
-{
-    uint8_t response = 0xFF;
-
-    uint8_t cmd0[] = {
-        0x40, 0x00, 0x00,
-        0x00, 0x00, 0x95
-    };
-
-    HAL_Delay(100);
-
-    // Deselect SD card
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6,
-                      GPIO_PIN_SET);
-
-    // Send 80 clock pulses
-    for (int i = 0; i < 10; i++)
-    {
-        SPI_Transfer(0xFF);
-    }
-
-    // Select SD card
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6,
-                      GPIO_PIN_RESET);
-
-    // Send CMD0
-    for (int i = 0; i < 6; i++)
-    {
-        SPI_Transfer(cmd0[i]);
-    }
-
-    // Wait for response
-    for (int i = 0; i < 10; i++)
-    {
-        response = SPI_Transfer(0xFF);
-
-        if ((response & 0x80) == 0)
-            break;
-    }
-
-    // Deselect SD card
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6,
-                      GPIO_PIN_SET);
-
-    SPI_Transfer(0xFF);
-
-    return response;
 }
 
 /* USER CODE END 0 */
@@ -164,28 +117,103 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   MX_SPI1_Init();
+  MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
 
-  char buffer[100];
+  Serial_Print("\r\nSTM32 FatFs Test\r\n");
 
-  Serial_Print("\r\nSTM32 SD Card Test\r\n");
-  Serial_Print("Initializing SD card...\r\n");
+  // Mount filesystem
+  Serial_Print("Mounting SD card...\r\n");
 
-  sd_response = SD_Test();
+  fres = f_mount(&fs, USERPath, 1);
 
-  sprintf(buffer, "CMD0 Response: 0x%02X\r\n",
-          sd_response);
-
-  Serial_Print(buffer);
-
-  if (sd_response == 0x01)
+  if (fres != FR_OK)
   {
-      Serial_Print("SD card communication successful!\r\n");
+      sprintf(buffer, "Mount failed: %d\r\n", fres);
+      Serial_Print(buffer);
+
+      while (1)
+          HAL_Delay(1000);
+  }
+
+  Serial_Print("SD card mounted successfully!\r\n");
+
+  // Create a new file
+  fres = f_open(&file,
+                "TEST.TXT",
+                FA_CREATE_NEW | FA_WRITE);
+
+  if (fres == FR_OK)
+  {
+      Serial_Print("File created successfully!\r\n");
+
+      const char *message =
+          "Hello from STM32!\r\n"
+          "SD card data logging test.\r\n";
+
+      UINT length = strlen(message);
+
+      fres = f_write(&file,
+                     message,
+                     length,
+                     &bytesWritten);
+
+      if (fres == FR_OK && bytesWritten == length)
+      {
+          sprintf(buffer,
+                  "Written %u bytes\r\n",
+                  bytesWritten);
+
+          Serial_Print(buffer);
+      }
+      else
+      {
+          Serial_Print("File write failed!\r\n");
+      }
+
+      fres = f_close(&file);
+
+      if (fres == FR_OK)
+      {
+          Serial_Print("File closed successfully!\r\n");
+      }
+      else
+      {
+          sprintf(buffer, "Close failed: %d\r\n", fres);
+          Serial_Print(buffer);
+      }
   }
   else
   {
-      Serial_Print("SD card communication failed!\r\n");
+      sprintf(buffer, "File open failed: %d\r\n", fres);
+      Serial_Print(buffer);
   }
+
+  // Read file back
+  fres = f_open(&file, "TEST.TXT", FA_READ);
+
+  if (fres == FR_OK)
+  {
+      fres = f_read(&file,
+                    readText,
+                    sizeof(readText) - 1,
+                    &bytesRead);
+
+      if (fres == FR_OK)
+      {
+          readText[bytesRead] = '\0';
+
+          Serial_Print("\r\nFile contents:\r\n");
+          Serial_Print(readText);
+      }
+
+      f_close(&file);
+  }
+
+  // Unmount filesystem
+  f_mount(NULL, USERPath, 0);
+
+  Serial_Print("\r\nTest complete!\r\n");
 
   /* USER CODE END 2 */
 
