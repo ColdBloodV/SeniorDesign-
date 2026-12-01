@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "sd_card.h"
+#include "diskio.h"
 
 #define SENSOR_ADDR (0x3C << 1)
 
@@ -88,8 +89,16 @@ uint8_t SD_IsInserted(void);
 /* USER CODE BEGIN 0 */
 void SD_Enable(void)
 {
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_SET);
-    HAL_Delay(100);
+
+    HAL_GPIO_WritePin(SD_CS_GPIO_Port,
+                      SD_CS_Pin,
+                      GPIO_PIN_SET);
+
+    HAL_GPIO_WritePin(GPIOB,
+                      GPIO_PIN_3,
+                      GPIO_PIN_SET);
+
+    HAL_Delay(500);
 }
 
 void SD_Disable(void)
@@ -97,11 +106,13 @@ void SD_Disable(void)
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_3, GPIO_PIN_RESET);
 }
 
+/*
 uint8_t SD_IsInserted(void)
 {
     return HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5)
            == GPIO_PIN_RESET;
 }
+*/
 
 void I2C_Scan(void)
 {
@@ -175,24 +186,11 @@ int main(void)
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
 
-  Serial_Print("\r\nSTM32 System Test\r\n");
+  Serial_Print("\r\nSPI Communication Test\r\n");
 
-  // Enable SD card circuit
   SD_Enable();
 
-  Serial_Print("SD card circuit enabled!\r\n");
-
-  // Wait for SD card insertion
-  while (!SD_IsInserted())
-  {
-      Serial_Print("Waiting for SD card...\r\n");
-      HAL_Delay(1000);
-  }
-
-  // Allow card detection to stabilize
-  HAL_Delay(100);
-
-  Serial_Print("SD card detected!\r\n");
+  HAL_Delay(500);
 
   // Mount filesystem
   Serial_Print("Mounting SD card...\r\n");
@@ -213,7 +211,7 @@ int main(void)
   // Create a new file
   fres = f_open(&file,
                 "TEST.TXT",
-                FA_CREATE_ALWAYS | FA_WRITE);
+                FA_CREATE_NEW | FA_WRITE);
 
   if (fres == FR_OK)
   {
@@ -285,10 +283,6 @@ int main(void)
   // Unmount filesystem
   f_mount(NULL, USERPath, 0);
 
-  // Disable SD card circuit
-  SD_Disable();
-
-  Serial_Print("SD card circuit disabled!\r\n");
   Serial_Print("\r\nTest complete!\r\n");
 
   /* USER CODE END 2 */
@@ -512,12 +506,6 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : PB5 */
-  GPIO_InitStruct.Pin = GPIO_PIN_5;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
